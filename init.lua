@@ -265,6 +265,13 @@ require("lazy").setup({
 			}
 		end,
 	},
+	{
+		"aidil-sekandar/racket-lang.nvim",
+		lazy = false,
+		opts = {
+			prompt_on_new_file = true,
+		},
+	},
 })
 
 -- ==========================================
@@ -291,11 +298,12 @@ require("nvim-treesitter").install({
 	"lua",
 	"python",
 	"racket",
-	"lean",
+	"ocaml",
+	"ocaml_interface",
 })
 
 vim.api.nvim_create_autocmd("FileType", {
-	pattern = { "lua", "python", "racket", "lean" },
+	pattern = { "lua", "python", "racket", "lean", "ocaml" },
 	callback = function(args)
 		pcall(vim.treesitter.start, args.buf)
 	end,
@@ -538,6 +546,9 @@ sonokai_ui_highlights()
 -- LSP Configuration
 -- ==========================================
 
+-- OCaml Language Server
+vim.lsp.enable("ocamllsp")
+
 -- Lua Language Server
 vim.lsp.config("lua_ls", {
 	settings = {
@@ -680,24 +691,38 @@ require("toggleterm").setup({
 	shell = vim.o.shell,
 })
 
--- Run current Racket file with Space + r
+-- Run Racket or OCaml with Space + r
 vim.keymap.set("n", "<leader>r", function()
-	if vim.bo.filetype ~= "racket" and vim.fn.expand("%:e") ~= "rkt" then
-		vim.notify("Not a Racket file", vim.log.levels.WARN)
-		return
-	end
+	local ft = vim.bo.filetype
+	local file = vim.fn.expand("%:p")
+	local cmd
 
 	-- Save current file
 	vim.cmd("write")
 
-	-- Get absolute file path
-	local file = vim.fn.expand("%:p")
+	if ft == "racket" then
+		cmd = "racket " .. vim.fn.shellescape(file)
+	elseif ft == "ocaml" then
+		local root = vim.fs.root(0, { "dune-project" })
 
-	-- Run in integrated terminal
-	local cmd = "racket " .. vim.fn.shellescape(file)
+		if root then
+			local dune_file = vim.fn.glob(root .. "/bin/dune")
+
+			if dune_file ~= "" then
+				cmd = "cd " .. vim.fn.shellescape(root) .. " && dune exec ./bin/main.exe"
+			else
+				cmd = "ocaml " .. vim.fn.shellescape(file)
+			end
+		else
+			cmd = "ocaml " .. vim.fn.shellescape(file)
+		end
+	else
+		vim.notify("Unsupported filetype", vim.log.levels.WARN)
+		return
+	end
 
 	require("toggleterm").exec(cmd, 1, 15, nil, "horizontal")
-end, { desc = "Run current Racket file" })
+end, { desc = "Run current Racket or OCaml program" })
 
 -- Toggle terminal with Space + t
 vim.keymap.set("n", "<leader>t", "<cmd>ToggleTerm<CR>", {
@@ -784,13 +809,13 @@ require("conform").setup({
 	formatters_by_ft = {
 		lua = { "stylua" },
 		python = { "ruff_format" },
+		ocaml = { "ocamlformat" },
 	},
 
-	-- Automatically format Lua and Python on save
 	format_on_save = function(bufnr)
 		local ft = vim.bo[bufnr].filetype
 
-		if ft == "lua" or ft == "python" then
+		if ft == "lua" or ft == "python" or ft == "ocaml" then
 			return {
 				timeout_ms = 1000,
 				lsp_format = "never",
@@ -887,8 +912,95 @@ for i = 1, 9 do
 	end, { desc = "Go to buffer " .. i })
 end
 
--- Close current buffer
-vim.keymap.set("n", "<leader>bd", "<cmd>bdelete<CR>", { desc = "Close buffer" })
+-- ==========================================
+-- Buffer Closing
+-- ==========================================
+
+-- Close current buffer without quitting Neovim
+vim.keymap.set("n", "<leader>bd", function()
+	local current = vim.api.nvim_get_current_buf()
+
+	vim.ui.select({
+		"Save and close",
+		"Discard changes and close",
+		"Cancel",
+	}, {
+		prompt = "Close current buffer?",
+	}, function(choice)
+		if not choice or choice == "Cancel" then
+			return
+		end
+
+		if not vim.api.nvim_buf_is_valid(current) then
+			return
+		end
+
+		-- Save if requested
+		if choice == "Save and close" and vim.bo[current].modified then
+			local ok = pcall(vim.api.nvim_buf_call, current, function()
+				vim.cmd("write")
+			end)
+
+			if not ok then
+				vim.notify("Could not save buffer", vim.log.levels.ERROR)
+				return
+			end
+		end
+
+		-- Find another listed buffer
+		local next_buf = nil
+
+		for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+			if buf ~= current and vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted then
+				next_buf = buf
+				break
+			end
+		end
+
+		-- Switch away from current buffer before deleting
+		if next_buf then
+			vim.api.nvim_set_current_buf(next_buf)
+		else
+			-- Create a new empty buffer if no others exist
+			vim.cmd("enew")
+		end
+
+		-- Delete the original buffer
+		vim.api.nvim_buf_delete(current, {
+			force = choice == "Discard changes and close",
+		})
+	end)
+end, { desc = "Close current buffer without quitting" })
+
+-- Close other buffers, saving them first
+vim.keymap.set("n", "<leader>bo", function()
+	local current = vim.api.nvim_get_current_buf()
+
+	-- Save all modified file buffers
+	local ok = pcall(vim.cmd, "wall")
+
+	if not ok then
+		vim.notify("Could not save all buffers", vim.log.levels.ERROR)
+		return
+	end
+
+	-- Close all listed buffers except current
+	for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+		if buf ~= current and vim.bo[buf].buflisted then
+			vim.api.nvim_buf_delete(buf, { force = false })
+		end
+	end
+end, { desc = "Save and close other buffers" })
+
+-- Save all buffers and quit Neovim
+vim.keymap.set("n", "<leader>ba", function()
+	vim.cmd("wall")
+	vim.cmd("qa")
+end, { desc = "Save all buffers and quit Neovim" })
+
+-- ==========================================
+-- Sonokai: Lualine theme config
+-- ==========================================
 
 -- Lualine: coordinated Sonokai palette, original sections preserved.
 local status_bg = "#30333B"
