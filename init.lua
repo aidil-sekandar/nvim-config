@@ -252,6 +252,19 @@ require("lazy").setup({
 			depth_limit = 5,
 		},
 	},
+
+	{
+		"lervag/vimtex",
+		lazy = false,
+		init = function()
+			vim.g.vimtex_view_method = "skim"
+			vim.g.vimtex_compiler_method = "latexmk"
+
+			vim.g.vimtex_compiler_latexmk = {
+				out_dir = "build",
+			}
+		end,
+	},
 })
 
 -- ==========================================
