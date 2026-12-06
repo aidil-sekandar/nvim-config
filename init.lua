@@ -667,6 +667,25 @@ require("toggleterm").setup({
 	shell = vim.o.shell,
 })
 
+-- Run current Racket file with Space + r
+vim.keymap.set("n", "<leader>r", function()
+	if vim.bo.filetype ~= "racket" and vim.fn.expand("%:e") ~= "rkt" then
+		vim.notify("Not a Racket file", vim.log.levels.WARN)
+		return
+	end
+
+	-- Save current file
+	vim.cmd("write")
+
+	-- Get absolute file path
+	local file = vim.fn.expand("%:p")
+
+	-- Run in integrated terminal
+	local cmd = "racket " .. vim.fn.shellescape(file)
+
+	require("toggleterm").exec(cmd, 1, 15, nil, "horizontal")
+end, { desc = "Run current Racket file" })
+
 -- Toggle terminal with Space + t
 vim.keymap.set("n", "<leader>t", "<cmd>ToggleTerm<CR>", {
 	desc = "Toggle terminal",
